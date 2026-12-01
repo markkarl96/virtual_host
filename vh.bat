@@ -1,4 +1,5 @@
 @echo off
-php.exe vh.php
+chcp 65001 >nul
+node "%~dp0vh.js"
 echo.
 pause
