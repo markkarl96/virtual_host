@@ -1,7 +1,7 @@
 "use strict";
 
 /*
- * vh.js — плагин добавления нового виртуального хоста для локального XAMPP.
+ * vh.js — плагин добавления и удаления виртуального хоста для локального XAMPP.
  * Только для Windows. Запуск от имени администратора обязателен (запись в hosts).
  * Требуется Node.js 17+ (используется readline/promises).
  *
@@ -36,9 +36,20 @@ function print(value = "", color = null) {
   console.log(" " + (color ?? "") + value + C.reset);
 }
 
-// Единая точка отступа для промптов: 1 пробел перед каждым вопросом
+// Подсветка цифр цветом lCyan: цифра выделяется, после неё возвращается базовый
+// цвет строки (C.default), поэтому в цветных сообщениях остальной текст не меняется
+function num(s) {
+  return s.replace(/\d+/g, (m) => C.lCyan + m + C.default);
+}
+
+// Единая точка отступа для промптов: 1 пробел перед каждым вопросом, цифры подсвечены
 function ask(rl, prompt) {
-  return rl.question(" " + prompt);
+  return rl.question(" " + num(prompt));
+}
+
+// Экранирование спецсимволов регулярок для безопасной сборки шаблонов из имени хоста
+function escapeRegExp(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 // ---------- Баннер ----------
@@ -48,9 +59,9 @@ function ask(rl, prompt) {
 // Обе центрируются относительно одной линии: видимая длина считается без
 // ANSI-кодов (цветные строки собираются отдельно от отступов).
 function buildBanner() {
-  const title = " Плагин добавления виртуального хоста для XAMPP";
-  const ver = "v0.3.2";
-  const subtitle = " Plugin for adding a virtual host to XAMPP";
+  const title = " Плагин добавления и удаления виртуального хоста для XAMPP";
+  const ver = "v0.4.1";
+  const subtitle = " Plugin for adding/removing a virtual host to XAMPP";
 
   // Строки баннера: text — видимая длина, colored — строка с цветами
   const rows = [
@@ -92,13 +103,17 @@ function printBanner() {
 const M = {
   ru: {
     langPrompt: "Русский - 1 | English - 2 : ",
-    badLang: "Введите 1 или | or 2",
+    badLang: "Введите 1 или 2 | Enter 1 or 2",
+    actionPrompt: "Добавить - 1 | Удалить - 2 : ",
+    badAction: "Введите 1 или 2",
     notXampp: "Переместите файл vh.js в папку XAMPP и запустите его оттуда.",
     noHtdocs: "Папка htdocs не найдена в корне XAMPP.",
     askHost: "Введите название локального сайта, который создаёте: ",
+    askHostRemove: "Введите название локального сайта, который хотите удалить: ",
     badHost: "Некорректное имя. Разрешены латинские буквы, цифры, точки и дефисы.",
     askDir: "Создать папку для нового проекта? Да - 1 | Нет - 2 : ",
-    badChoice: "Введите 1 или 2.",
+    askDelDir: "Удалить папку проекта со всем содержимым? Нет - 1 | Удалить - 2 : ",
+    badChoice: "Введите 1 или 2",
     allExists: "Такой хост уже есть в hosts и в конфиге Apache. Ничего не изменено.",
     existsHosts: "Хост уже есть в hosts — запись туда пропущена.",
     existsVhost: "Хост уже есть в httpd-vhosts.conf — запись туда пропущена.",
@@ -110,19 +125,34 @@ const M = {
     hostsFail: "Не удалось записать в {p}. Причина: {e}. Запустите bat-файл от имени администратора.",
     vhostOk: "Виртуальный хост добавлен в httpd-vhosts.conf.",
     vhostFail: "Не удалось записать в {p}. Причина: {e}.",
+    // Удаление
+    folderDeleted: "Папка проекта htdocs/{h} удалена.",
+    folderDeleteFail: "Не удалось удалить папку htdocs/{h}: {e}",
+    notInHosts: "Записи для {h} в hosts не найдены.",
+    notInVhost: "Записи для {h} в httpd-vhosts.conf не найдены.",
+    nothingFound: "Хост {h} не найден ни в hosts, ни в httpd-vhosts.conf. Удалять нечего.",
+    hostsRemoved: "Данные для {h} удалены из hosts.",
+    hostsRemoveFail: "Не удалось изменить {p}. Причина: {e}. Запустите bat-файл от имени администратора.",
+    vhostRemoved: "Виртуальный хост {h} удалён из httpd-vhosts.conf.",
+    vhostRemoveFail: "Не удалось изменить {p}. Причина: {e}.",
     flushOk: "DNS-кэш очищен (ipconfig /flushdns).",
     flushFail: "Не удалось выполнить ipconfig /flushdns. Выполните её вручную от имени администратора.",
-    done: "Готово! Перезапустите Apache. Если сайт не открывается — выполните: ipconfig /flushdns",
+    doneAdd: "Готово! Перезапустите Apache. Если сайт не открывается — выполните: ipconfig /flushdns",
+    doneRemove: "Готово! Перезапустите Apache. Если сайт всё ещё открывается — выполните: ipconfig /flushdns",
   },
   en: {
     langPrompt: "Русский - 1 | English - 2 : ",
-    badLang: "Enter 1 or 2.",
+    badLang: "Enter 1 or 2",
+    actionPrompt: "Add - 1 | Remove - 2 : ",
+    badAction: "Enter 1 or 2",
     notXampp: "Move the file vh.js to the XAMPP folder and run it from there.",
     noHtdocs: "The htdocs folder was not found in the XAMPP root.",
     askHost: "Enter the name of the local site: ",
+    askHostRemove: "Enter the name of the local site to remove: ",
     badHost: "Invalid name. Allowed: Latin letters, digits, dots and hyphens.",
     askDir: "Create a folder for the new project? Yes - 1 | No - 2 : ",
-    badChoice: "Enter 1 or 2.",
+    askDelDir: "Delete the project folder with all its contents? No - 1 | Delete - 2 : ",
+    badChoice: "Enter 1 or 2",
     allExists: "This host is already present in hosts and the Apache config. Nothing changed.",
     existsHosts: "Host already present in hosts — appending there skipped.",
     existsVhost: "Host already present in httpd-vhosts.conf — appending there skipped.",
@@ -134,9 +164,20 @@ const M = {
     hostsFail: "Failed to write to {p}. Reason: {e}. Run the bat file as administrator.",
     vhostOk: "Virtual host added to httpd-vhosts.conf.",
     vhostFail: "Failed to write to {p}. Reason: {e}.",
+    // Removal
+    folderDeleted: "Project folder htdocs/{h} removed.",
+    folderDeleteFail: "Failed to remove folder htdocs/{h}: {e}",
+    notInHosts: "No entries for {h} found in hosts.",
+    notInVhost: "No entries for {h} found in httpd-vhosts.conf.",
+    nothingFound: "Host {h} was not found in hosts or httpd-vhosts.conf. Nothing to remove.",
+    hostsRemoved: "Entries for {h} removed from hosts.",
+    hostsRemoveFail: "Failed to modify {p}. Reason: {e}. Run the bat file as administrator.",
+    vhostRemoved: "Virtual host {h} removed from httpd-vhosts.conf.",
+    vhostRemoveFail: "Failed to modify {p}. Reason: {e}.",
     flushOk: "DNS cache flushed (ipconfig /flushdns).",
     flushFail: "Could not run ipconfig /flushdns. Run it manually as administrator.",
-    done: "Done! Restart Apache. If the site does not open, run: ipconfig /flushdns",
+    doneAdd: "Done! Restart Apache. If the site does not open, run: ipconfig /flushdns",
+    doneRemove: "Done! Restart Apache. If the site still opens, run: ipconfig /flushdns",
   },
 };
 
@@ -163,13 +204,80 @@ function buildVhostData(host, docRoot) {
     "</VirtualHost>\r\n";
 }
 
-// Читает файл и проверяет, есть ли подстрока; несуществующий файл — «не содержит»
-function fileContains(filePath, needle) {
+// Строка hosts-записи для этого хоста: 127.0.0.1 host или 127.0.0.1 www.host
+function hostsLineRe(host) {
+  return new RegExp(
+    `^\\s*127\\.0\\.0\\.1\\s+(?:www\\.)?${escapeRegExp(host)}\\s*$`,
+    "mi"
+  );
+}
+
+// Блок vhosts с этим хостом ищем по ServerName (ServerAlias удаляется вместе с блоком)
+function vhostBlockRe(host) {
+  return new RegExp(
+    `\\bServerName\\s+(?:www\\.)?${escapeRegExp(host)}\\b`,
+    "i"
+  );
+}
+
+// ---------- Добавление: проверки ----------
+
+function checkHostsEntry(hostsPath, host) {
   try {
-    return fs.readFileSync(filePath, "utf8").includes(needle);
+    return hostsLineRe(host).test(fs.readFileSync(hostsPath, "utf8"));
   } catch {
     return false;
   }
+}
+
+function checkVhostBlock(vhostPath, host) {
+  try {
+    return vhostBlockRe(host).test(fs.readFileSync(vhostPath, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+// ---------- Удаление записей ----------
+
+// Построчный фильтр: убирает 127.0.0.1 <host> и 127.0.0.1 www.<host>.
+// Возвращает true, если файл был изменён; false — записей не было (файл не трогаем).
+function removeHostsEntries(hostsPath, host) {
+  const re = hostsLineRe(host);
+  let content;
+  try {
+    content = fs.readFileSync(hostsPath, "utf8");
+  } catch {
+    return false;
+  }
+  if (!re.test(content)) return false;
+  const filtered = content
+    .split(/\r\n|\n/)
+    .filter((line) => !re.test(line))
+    .join("\r\n");
+  fs.writeFileSync(hostsPath, filtered, "utf8");
+  return true;
+}
+
+// Вырезает все блоки <VirtualHost ...>...</VirtualHost>, где ServerName совпадает
+// с именем хоста. Возвращает true, если файл был изменён; false — блоков не было.
+function removeVhostBlock(vhostPath, host) {
+  const re = vhostBlockRe(host);
+  let content;
+  try {
+    content = fs.readFileSync(vhostPath, "utf8");
+  } catch {
+    return false;
+  }
+
+  // Разрезаем файл по началу каждого блока <VirtualHost: кусок до первого блока
+  // — служебный текст (комментарии, NameVirtualHost), остальные — сами блоки
+  const chunks = content.split(/(?=^\s*<VirtualHost\b)/m);
+  const isHostChunk = (chunk) => chunk.includes("<VirtualHost") && re.test(chunk);
+
+  if (!chunks.some(isHostChunk)) return false;
+  fs.writeFileSync(vhostPath, chunks.filter((c) => !isHostChunk(c)).join(""), "utf8");
+  return true;
 }
 
 // ---------- Проверки окружения ----------
@@ -197,22 +305,23 @@ async function pickLang(rl) {
     const answer = (await ask(rl, M.ru.langPrompt)).trim();
     if (answer === "1") return "ru";
     if (answer === "2") return "en";
-    print(M.ru.badLang, C.lRed);
+    print(num(M.ru.badLang), C.lRed);
   }
 }
 
-async function pickYesNo(rl, msg) {
+// Универсальный выбор из двух вариантов: «первый - 1 | второй - 2»
+async function pickTwo(rl, prompt, msg, badKey) {
   while (true) {
-    const answer = (await ask(rl, msg("askDir"))).trim();
-    if (answer === "1") return true;
-    if (answer === "2") return false;
-    print(msg("badChoice"), C.lRed);
+    const answer = (await ask(rl, prompt)).trim();
+    if (answer === "1") return 1;
+    if (answer === "2") return 2;
+    print(num(msg(badKey)), C.lRed);
   }
 }
 
-async function pickHost(rl, msg) {
+async function pickHost(rl, msg, prompt) {
   while (true) {
-    const host = (await ask(rl, msg("askHost"))).trim().toLowerCase();
+    const host = (await ask(rl, prompt)).trim().toLowerCase();
     if (HOST_RE.test(host)) return host;
     print(msg("badHost"), C.lRed);
   }
@@ -228,6 +337,13 @@ async function pickDisk(rl, msg) {
     }
     print(msg("badDisk"), C.lRed);
   }
+}
+
+// hosts на C:, если он там есть; иначе — вопрос о букве диска с проверкой пути
+async function resolveHostsPath(rl, msg) {
+  return fs.existsSync(HOSTS_FALLBACK)
+    ? HOSTS_FALLBACK
+    : `${await pickDisk(rl, msg)}:\\Windows\\System32\\drivers\\etc\\hosts`;
 }
 
 // ---------- Автоочистка DNS-кэша ----------
@@ -246,6 +362,144 @@ function flushDns(msg) {
   });
 }
 
+// ---------- Сценарий: добавить ----------
+
+async function addFlow(rl, msg, paths) {
+  const host = await pickHost(rl, msg, msg("askHost"));
+  print("------------------------");
+
+  const needDir = (await pickTwo(rl, msg("askDir"), msg, "badChoice")) === 1;
+
+  // Создание папки проекта — до записей, чтобы ошибка всплыла сразу
+  const projectDir = path.join(paths.htdocs, host);
+  if (needDir && !fs.existsSync(projectDir)) {
+    try {
+      fs.mkdirSync(projectDir, { recursive: true });
+      print(msg("dirCreated", { h: host }), C.lGreen);
+    } catch (e) {
+      print(msg("dirFail", { h: host, e: e.message }), C.lRed);
+    }
+  }
+
+  const hostsPath = await resolveHostsPath(rl, msg);
+
+  const inHosts = checkHostsEntry(hostsPath, host);
+  const inVhost = checkVhostBlock(paths.vhostPath, host);
+
+  if (inHosts && inVhost) {
+    print(msg("allExists"), C.lYellow);
+    return;
+  }
+  if (inHosts) print(msg("existsHosts"), C.lYellow);
+  if (inVhost) print(msg("existsVhost"), C.lYellow);
+
+  print("------------------------");
+
+  let changed = false;
+
+  // Запись в hosts
+  if (!inHosts) {
+    try {
+      fs.appendFileSync(hostsPath, buildHostsData(host), "utf8");
+      print(msg("hostsOk"), C.lGreen);
+      changed = true;
+    } catch (e) {
+      print(msg("hostsFail", { p: hostsPath, e: e.message }), C.lRed);
+    }
+  }
+
+  // Запись в конфиг Apache
+  if (!inVhost) {
+    const docRoot = path.join(paths.htdocs, host);
+    try {
+      fs.appendFileSync(paths.vhostPath, buildVhostData(host, docRoot), "utf8");
+      print(msg("vhostOk"), C.lGreen);
+      changed = true;
+    } catch (e) {
+      print(msg("vhostFail", { p: paths.vhostPath, e: e.message }), C.lRed);
+    }
+  }
+
+  print("------------------------");
+
+  // Очистка DNS-кэша — только если что-то реально добавили
+  if (changed) {
+    await flushDns(msg);
+  }
+
+  print(msg("doneAdd"), C.lBlue);
+}
+
+// ---------- Сценарий: удалить ----------
+
+async function removeFlow(rl, msg, paths) {
+  const host = await pickHost(rl, msg, msg("askHostRemove"));
+  print("------------------------");
+
+  // Папка проекта: спрашиваем только если она существует
+  const projectDir = path.join(paths.htdocs, host);
+  if (fs.existsSync(projectDir) && fs.statSync(projectDir).isDirectory()) {
+    const delDir = (await pickTwo(rl, msg("askDelDir"), msg, "badChoice")) === 2;
+    if (delDir) {
+      try {
+        fs.rmSync(projectDir, { recursive: true, force: true });
+        print(msg("folderDeleted", { h: host }), C.lGreen);
+      } catch (e) {
+        print(msg("folderDeleteFail", { h: host, e: e.message }), C.lRed);
+      }
+    }
+  }
+
+  const hostsPath = await resolveHostsPath(rl, msg);
+
+  // Проверки: что реально есть в hosts и в конфиге Apache
+  const inHosts = checkHostsEntry(hostsPath, host);
+  const inVhost = checkVhostBlock(paths.vhostPath, host);
+
+  // Ничего не найдено ни в hosts, ни в конфиге — сообщаем и выходим без итога
+  if (!inHosts && !inVhost) {
+    print(msg("nothingFound", { h: host }), C.lYellow);
+    return;
+  }
+  if (!inHosts) print(msg("notInHosts", { h: host }), C.lYellow);
+  if (!inVhost) print(msg("notInVhost", { h: host }), C.lYellow);
+
+  print("------------------------");
+
+  let changed = false;
+
+  // Удаление из hosts
+  if (inHosts) {
+    try {
+      removeHostsEntries(hostsPath, host);
+      print(msg("hostsRemoved", { h: host }), C.lGreen);
+      changed = true;
+    } catch (e) {
+      print(msg("hostsRemoveFail", { p: hostsPath, e: e.message }), C.lRed);
+    }
+  }
+
+  // Удаление из конфига Apache
+  if (inVhost) {
+    try {
+      removeVhostBlock(paths.vhostPath, host);
+      print(msg("vhostRemoved", { h: host }), C.lGreen);
+      changed = true;
+    } catch (e) {
+      print(msg("vhostRemoveFail", { p: paths.vhostPath, e: e.message }), C.lRed);
+    }
+  }
+
+  print("------------------------");
+
+  // Очистка DNS-кэша — только если что-то реально удалили
+  if (changed) {
+    await flushDns(msg);
+  }
+
+  print(msg("doneRemove"), C.lBlue);
+}
+
 // ---------- Основной сценарий ----------
 
 async function main() {
@@ -256,70 +510,16 @@ async function main() {
   const lang = await pickLang(rl);
   const msg = (key, vars = {}) => t(lang, key, vars);
 
-  const { vhostPath, htdocs } = checkXampp(msg);
+  const paths = checkXampp(msg);
 
-  const host = await pickHost(rl, msg);
-  print("------------------------");
+  // Добавить - 1 | Удалить - 2
+  const action = await pickTwo(rl, msg("actionPrompt"), msg, "badAction");
 
-  const needDir = await pickYesNo(rl, msg);
-
-  // Создание папки проекта — до записей, чтобы ошибка всплыла сразу
-  const projectDir = path.join(htdocs, host);
-  if (needDir && !fs.existsSync(projectDir)) {
-    try {
-      fs.mkdirSync(projectDir, { recursive: true });
-      print(msg("dirCreated", { h: host }), C.lGreen);
-    } catch (e) {
-      print(msg("dirFail", { h: host, e: e.message }), C.lRed);
-    }
+  if (action === 1) {
+    await addFlow(rl, msg, paths);
+  } else {
+    await removeFlow(rl, msg, paths);
   }
-
-  const hostsPath = fs.existsSync(HOSTS_FALLBACK)
-    ? HOSTS_FALLBACK
-    : `${await pickDisk(rl, msg)}:\\Windows\\System32\\drivers\\etc\\hosts`;
-
-  const inHosts = fileContains(hostsPath, `127.0.0.1 ${host}`);
-  const inVhost = fileContains(vhostPath, `ServerName ${host}`);
-
-  if (inHosts && inVhost) {
-    print(msg("allExists"), C.lYellow);
-    rl.close();
-    return;
-  }
-  if (inHosts) print(msg("existsHosts"), C.lYellow);
-  if (inVhost) print(msg("existsVhost"), C.lYellow);
-
-  print("------------------------");
-
-  // Запись в hosts
-  if (!inHosts) {
-    try {
-      fs.appendFileSync(hostsPath, buildHostsData(host), "utf8");
-      print(msg("hostsOk"), C.lGreen);
-    } catch (e) {
-      print(msg("hostsFail", { p: hostsPath, e: e.message }), C.lRed);
-    }
-  }
-
-  // Запись в конфиг Apache
-  if (!inVhost) {
-    const docRoot = path.join(htdocs, host);
-    try {
-      fs.appendFileSync(vhostPath, buildVhostData(host, docRoot), "utf8");
-      print(msg("vhostOk"), C.lGreen);
-    } catch (e) {
-      print(msg("vhostFail", { p: vhostPath, e: e.message }), C.lRed);
-    }
-  }
-
-  print("------------------------");
-
-  // Автоочистка DNS-кэша: выполняем только если что-то реально добавили
-  if (!inHosts || !inVhost) {
-    await flushDns(msg);
-  }
-
-  print(msg("done"), C.lBlue);
 
   rl.close();
 }
