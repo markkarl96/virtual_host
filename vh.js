@@ -36,6 +36,11 @@ function print(value = "", color = null) {
   console.log(" " + (color ?? "") + value + C.reset);
 }
 
+// Полоса-разделитель цветом lCyan (для списка хостов)
+function printBar() {
+  console.log(" " + C.lCyan + "-".repeat(30) + C.reset);
+}
+
 // Подсветка цифр цветом lCyan: цифра выделяется, после неё возвращается базовый
 // цвет строки (C.default), поэтому в цветных сообщениях остальной текст не меняется
 function num(s) {
@@ -60,7 +65,7 @@ function escapeRegExp(s) {
 // ANSI-кодов (цветные строки собираются отдельно от отступов).
 function buildBanner() {
   const title = " Плагин добавления и удаления виртуального хоста для XAMPP";
-  const ver = "v0.4.1";
+  const ver = "v0.5.0";
   const subtitle = " Plugin for adding/removing a virtual host to XAMPP";
 
   // Строки баннера: text — видимая длина, colored — строка с цветами
@@ -108,6 +113,8 @@ const M = {
     badAction: "Введите 1 или 2",
     notXampp: "Переместите файл vh.js в папку XAMPP и запустите его оттуда.",
     noHtdocs: "Папка htdocs не найдена в корне XAMPP.",
+    listHeader: "Зарегистрированные хосты XAMPP ( {n} )",
+    noHosts: "Зарегистрированных хостов не найдено.",
     askHost: "Введите название локального сайта, который создаёте: ",
     askHostRemove: "Введите название локального сайта, который хотите удалить: ",
     badHost: "Некорректное имя. Разрешены латинские буквы, цифры, точки и дефисы.",
@@ -147,6 +154,8 @@ const M = {
     badAction: "Enter 1 or 2",
     notXampp: "Move the file vh.js to the XAMPP folder and run it from there.",
     noHtdocs: "The htdocs folder was not found in the XAMPP root.",
+    listHeader: "Registered XAMPP hosts ( {n} )",
+    noHosts: "No registered hosts found.",
     askHost: "Enter the name of the local site: ",
     askHostRemove: "Enter the name of the local site to remove: ",
     badHost: "Invalid name. Allowed: Latin letters, digits, dots and hyphens.",
@@ -278,6 +287,69 @@ function removeVhostBlock(vhostPath, host) {
   if (!chunks.some(isHostChunk)) return false;
   fs.writeFileSync(vhostPath, chunks.filter((c) => !isHostChunk(c)).join(""), "utf8");
   return true;
+}
+
+// ---------- Список зарегистрированных хостов ----------
+
+// Парсит httpd-vhosts.conf и возвращает имена хостов из активных (не закомментированных)
+// блоков <VirtualHost ...>. Строки, начинающиеся с #, пропускаются: закомментированный
+// пример-блок из стандартного конфига не попадает в список. ServerName берётся только
+// из незакомментированных строк — "# ServerName dummy-host..." игнорируется.
+function getRegisteredHosts(vhostPath) {
+  let lines;
+  try {
+    lines = fs.readFileSync(vhostPath, "utf8").split(/\r\n|\n/);
+  } catch {
+    return [];
+  }
+
+  const hosts = [];
+  let inBlock = false;
+  let nameFound = false;
+
+  for (const line of lines) {
+    if (!inBlock) {
+      // Активное открытие блока: <VirtualHost ...> без # в начале строки
+      if (/^\s*<VirtualHost\b/.test(line)) {
+        inBlock = true;
+        nameFound = false;
+      }
+      continue;
+    }
+
+    // Внутри блока: имя берём из первой незакомментированной строки ServerName
+    if (!nameFound) {
+      const m = line.match(/^\s*ServerName\s+(\S+)/);
+      if (m) {
+        hosts.push(m[1].replace(/#.*$/, "").trim().toLowerCase());
+        nameFound = true;
+      }
+    }
+
+    if (/^\s*<\/VirtualHost>/.test(line)) inBlock = false;
+  }
+
+  // На случай дубликатов (один и тот же хост прописан дважды)
+  return [...new Set(hosts)];
+}
+
+// Пустая строка, заголовок с количеством (цифры подсвечены), полоса, список, полоса
+function printRegisteredHosts(msg, vhostPath) {
+  const hosts = getRegisteredHosts(vhostPath);
+
+  // Отступ перед блоком списка — отдельной пустой строкой, а не \n внутри сообщения:
+  // print добавляет отступ только первой строке, перенос внутри строки его бы потерял
+  print("");
+
+  if (hosts.length === 0) {
+    print(msg("noHosts"), C.lYellow);
+    return;
+  }
+
+  print(num(msg("listHeader", { n: hosts.length })));
+  printBar();
+  for (const h of hosts) print(h);
+  printBar();
 }
 
 // ---------- Проверки окружения ----------
@@ -511,6 +583,10 @@ async function main() {
   const msg = (key, vars = {}) => t(lang, key, vars);
 
   const paths = checkXampp(msg);
+
+  // Список зарегистрированных хостов до выбора действия
+  // (пустая строка перед заголовком печатается внутри printRegisteredHosts)
+  printRegisteredHosts(msg, paths.vhostPath);
 
   // Добавить - 1 | Удалить - 2
   const action = await pickTwo(rl, msg("actionPrompt"), msg, "badAction");
