@@ -1,0 +1,9 @@
+# Игнорируем файл komand
+komand
+
+# Также можно добавить стандартные игнорирования для Node.js проекта:
+node_modules/
+*.log
+.DS_Store
+.vscode/
+dist/
