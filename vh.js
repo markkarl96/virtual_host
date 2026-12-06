@@ -36,9 +36,10 @@ function print(value = "", color = null) {
   console.log(" " + (color ?? "") + value + C.reset);
 }
 
-// Полоса-разделитель цветом lCyan (для списка хостов)
-function printBar() {
-  console.log(" " + C.lCyan + "-".repeat(30) + C.reset);
+// Полоса-разделитель цветом lCyan. Ширина — динамическая, чтобы обрамлять таблицу
+// любой ширины; при null используется стандартные 30 символов (для списков)
+function printBar(width = 30) {
+  console.log(" " + C.lCyan + "-".repeat(width) + C.reset);
 }
 
 // Подсветка цифр цветом lCyan: цифра выделяется, после неё возвращается базовый
@@ -57,6 +58,19 @@ function escapeRegExp(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+// Видимая длина строки без ANSI-кодов — нужна для выравнивания колонок таблицы,
+// в которых часть текста окрашена (красное «Нет»)
+const ANSI_RE = /\x1b\[[0-9;]*m/g;
+
+function visibleLength(s) {
+  return s.replace(ANSI_RE, "").length;
+}
+
+// Дополняет строку пробелами до заданной видимой ширины (цвет не учитывается)
+function padColored(s, width) {
+  return s + " ".repeat(Math.max(0, width - visibleLength(s)));
+}
+
 // ---------- Баннер ----------
 
 // Рамка с углами, но без боковых стоек, со сдвигом на 1 пробел от левого края.
@@ -65,7 +79,7 @@ function escapeRegExp(s) {
 // ANSI-кодов (цветные строки собираются отдельно от отступов).
 function buildBanner() {
   const title = " Плагин добавления и удаления виртуального хоста для XAMPP";
-  const ver = "v0.5.0";
+  const ver = "v0.6.1";
   const subtitle = " Plugin for adding/removing a virtual host to XAMPP";
 
   // Строки баннера: text — видимая длина, colored — строка с цветами
@@ -113,13 +127,18 @@ const M = {
     badAction: "Введите 1 или 2",
     notXampp: "Переместите файл vh.js в папку XAMPP и запустите его оттуда.",
     noHtdocs: "Папка htdocs не найдена в корне XAMPP.",
-    listHeader: "Зарегистрированные хосты XAMPP ( {n} )",
+    listHeader: "Зарегистрированные хосты ( {n} )",
+    colXampp: "XAMPP",
+    colWindows: "Windows",
+    noEntry: "Нет",
     noHosts: "Зарегистрированных хостов не найдено.",
+    noHostsWin: "В файле hosts нет пользовательских записей.",
     askHost: "Введите название локального сайта, который создаёте: ",
     askHostRemove: "Введите название локального сайта, который хотите удалить: ",
     badHost: "Некорректное имя. Разрешены латинские буквы, цифры, точки и дефисы.",
     askDir: "Создать папку для нового проекта? Да - 1 | Нет - 2 : ",
     askDelDir: "Удалить папку проекта со всем содержимым? Нет - 1 | Удалить - 2 : ",
+    confirmDelDir: "Подтвердите удаление каталога проекта: Да - 1 | Нет - 2 : ",
     badChoice: "Введите 1 или 2",
     allExists: "Такой хост уже есть в hosts и в конфиге Apache. Ничего не изменено.",
     existsHosts: "Хост уже есть в hosts — запись туда пропущена.",
@@ -135,6 +154,7 @@ const M = {
     // Удаление
     folderDeleted: "Папка проекта htdocs/{h} удалена.",
     folderDeleteFail: "Не удалось удалить папку htdocs/{h}: {e}",
+    folderKept: "Папка проекта сохранена. Удалены только записи хостов.",
     notInHosts: "Записи для {h} в hosts не найдены.",
     notInVhost: "Записи для {h} в httpd-vhosts.conf не найдены.",
     nothingFound: "Хост {h} не найден ни в hosts, ни в httpd-vhosts.conf. Удалять нечего.",
@@ -154,13 +174,18 @@ const M = {
     badAction: "Enter 1 or 2",
     notXampp: "Move the file vh.js to the XAMPP folder and run it from there.",
     noHtdocs: "The htdocs folder was not found in the XAMPP root.",
-    listHeader: "Registered XAMPP hosts ( {n} )",
+    listHeader: "Registered hosts ( {n} )",
+    colXampp: "XAMPP",
+    colWindows: "Windows",
+    noEntry: "No",
     noHosts: "No registered hosts found.",
+    noHostsWin: "No custom entries found in the hosts file.",
     askHost: "Enter the name of the local site: ",
     askHostRemove: "Enter the name of the local site to remove: ",
     badHost: "Invalid name. Allowed: Latin letters, digits, dots and hyphens.",
     askDir: "Create a folder for the new project? Yes - 1 | No - 2 : ",
     askDelDir: "Delete the project folder with all its contents? No - 1 | Delete - 2 : ",
+    confirmDelDir: "Confirm deletion of the project directory: Yes - 1 | No - 2 : ",
     badChoice: "Enter 1 or 2",
     allExists: "This host is already present in hosts and the Apache config. Nothing changed.",
     existsHosts: "Host already present in hosts — appending there skipped.",
@@ -176,6 +201,7 @@ const M = {
     // Removal
     folderDeleted: "Project folder htdocs/{h} removed.",
     folderDeleteFail: "Failed to remove folder htdocs/{h}: {e}",
+    folderKept: "Project folder kept. Only host entries were removed.",
     notInHosts: "No entries for {h} found in hosts.",
     notInVhost: "No entries for {h} found in httpd-vhosts.conf.",
     nothingFound: "Host {h} was not found in hosts or httpd-vhosts.conf. Nothing to remove.",
@@ -333,23 +359,86 @@ function getRegisteredHosts(vhostPath) {
   return [...new Set(hosts)];
 }
 
-// Пустая строка, заголовок с количеством (цифры подсвечены), полоса, список, полоса
-function printRegisteredHosts(msg, vhostPath) {
-  const hosts = getRegisteredHosts(vhostPath);
+// Читает файл hosts с учётом кодировки: системный hosts иногда хранится в
+// UTF-16 LE (BOM FF FE). Чтение такого файла как utf8 дало бы мусор.
+function readHostsFile(hostsPath) {
+  const buf = fs.readFileSync(hostsPath);
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.toString("utf16le");
+  }
+  return buf.toString("utf8");
+}
 
-  // Отступ перед блоком списка — отдельной пустой строкой, а не \n внутри сообщения:
-  // print добавляет отступ только первой строке, перенос внутри строки его бы потерял
+// Парсит Windows-файл hosts: незакомментированные записи. localhost и www.*
+// исключаются — иначе у каждого хоста появился бы «двойник» и сверка
+// с конфигом XAMPP всегда показывала бы расхождение.
+function getWindowsHosts(hostsPath) {
+  let content;
+  try {
+    content = readHostsFile(hostsPath);
+  } catch {
+    return [];
+  }
+
+  const hosts = new Set();
+
+  for (const rawLine of content.split(/\r\n|\n/)) {
+    // Часть строки после # — комментарий
+    const line = rawLine.split("#")[0].trim();
+    if (!line) continue;
+
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) continue;
+
+    const host = parts[parts.length - 1].toLowerCase();
+    if (host === "localhost" || host.startsWith("www.")) continue;
+    hosts.add(host);
+  }
+
+  return [...hosts];
+}
+
+// ---------- Сводная таблица: XAMPP | Windows ----------
+
+// Заголовок с количеством уникальных хостов (цифра подсвечена), полоса,
+// шапка колонок, строки: в левой колонке — хосты из httpd-vhosts.conf,
+// в правой — из hosts. Отсутствующий с одной из сторон — красное «Нет».
+// Сверка на идентичность без учёта регистра (оба списка уже в нижнем регистре).
+function printHostsTable(msg, vhostPath, hostsPath) {
+  const vHosts = getRegisteredHosts(vhostPath);
+  const wHosts = getWindowsHosts(hostsPath);
+
   print("");
 
-  if (hosts.length === 0) {
+  if (vHosts.length === 0 && wHosts.length === 0) {
     print(msg("noHosts"), C.lYellow);
     return;
   }
+  if (vHosts.length === 0) print(msg("noHosts"), C.lYellow);
+  if (wHosts.length === 0) print(msg("noHostsWin"), C.lYellow);
 
-  print(num(msg("listHeader", { n: hosts.length })));
-  printBar();
-  for (const h of hosts) print(h);
-  printBar();
+  // Объединение и сортировка: ключи уникальны, всё в нижнем регистре
+  const keys = [...new Set([...vHosts, ...wHosts])].sort();
+
+  const col1 = Math.max(msg("colXampp").length, ...keys.map((k) => k.length)) + 4;
+  const col2 = Math.max(msg("colWindows").length, ...keys.map((k) => k.length));
+  const barWidth = col1 + col2;
+
+  // Красное «Нет» как фрагмент строки: цвет включается и возвращается к базовому
+  const noRed = C.lRed + msg("noEntry") + C.default;
+
+  print(num(msg("listHeader", { n: keys.length })));
+  printBar(barWidth);
+  print(padColored(msg("colXampp"), col1) + msg("colWindows"));
+  printBar(barWidth);
+
+  for (const key of keys) {
+    const left = vHosts.includes(key) ? key : noRed;
+    const right = wHosts.includes(key) ? key : noRed;
+    print(padColored(left, col1) + right);
+  }
+
+  printBar(barWidth);
 }
 
 // ---------- Проверки окружения ----------
@@ -436,7 +525,7 @@ function flushDns(msg) {
 
 // ---------- Сценарий: добавить ----------
 
-async function addFlow(rl, msg, paths) {
+async function addFlow(rl, msg, paths, hostsPath) {
   const host = await pickHost(rl, msg, msg("askHost"));
   print("------------------------");
 
@@ -452,8 +541,6 @@ async function addFlow(rl, msg, paths) {
       print(msg("dirFail", { h: host, e: e.message }), C.lRed);
     }
   }
-
-  const hostsPath = await resolveHostsPath(rl, msg);
 
   const inHosts = checkHostsEntry(hostsPath, host);
   const inVhost = checkVhostBlock(paths.vhostPath, host);
@@ -504,25 +591,32 @@ async function addFlow(rl, msg, paths) {
 
 // ---------- Сценарий: удалить ----------
 
-async function removeFlow(rl, msg, paths) {
+async function removeFlow(rl, msg, paths, hostsPath) {
   const host = await pickHost(rl, msg, msg("askHostRemove"));
   print("------------------------");
 
-  // Папка проекта: спрашиваем только если она существует
+  // Папка проекта: спрашиваем только если она существует.
+  // Удаление — в два шага: выбор действия и подтверждение.
   const projectDir = path.join(paths.htdocs, host);
   if (fs.existsSync(projectDir) && fs.statSync(projectDir).isDirectory()) {
     const delDir = (await pickTwo(rl, msg("askDelDir"), msg, "badChoice")) === 2;
+
     if (delDir) {
-      try {
-        fs.rmSync(projectDir, { recursive: true, force: true });
-        print(msg("folderDeleted", { h: host }), C.lGreen);
-      } catch (e) {
-        print(msg("folderDeleteFail", { h: host, e: e.message }), C.lRed);
+      // Подтверждение: Да - 1 удаляет папку, Нет - 2 оставляет её
+      const confirmed = (await pickTwo(rl, msg("confirmDelDir"), msg, "badChoice")) === 1;
+
+      if (confirmed) {
+        try {
+          fs.rmSync(projectDir, { recursive: true, force: true });
+          print(msg("folderDeleted", { h: host }), C.lGreen);
+        } catch (e) {
+          print(msg("folderDeleteFail", { h: host, e: e.message }), C.lRed);
+        }
+      } else {
+        print(msg("folderKept"), C.lYellow);
       }
     }
   }
-
-  const hostsPath = await resolveHostsPath(rl, msg);
 
   // Проверки: что реально есть в hosts и в конфиге Apache
   const inHosts = checkHostsEntry(hostsPath, host);
@@ -584,17 +678,21 @@ async function main() {
 
   const paths = checkXampp(msg);
 
-  // Список зарегистрированных хостов до выбора действия
-  // (пустая строка перед заголовком печатается внутри printRegisteredHosts)
-  printRegisteredHosts(msg, paths.vhostPath);
+  // hostsPath определяется один раз на всю сессию и переиспользуется
+  // в статистике и обоих сценариях — вопрос о диске не повторяется
+  const hostsPath = await resolveHostsPath(rl, msg);
+
+  // Сводная таблица зарегистрированных хостов до выбора действия
+  // (пустая строка перед заголовком печатается внутри printHostsTable)
+  printHostsTable(msg, paths.vhostPath, hostsPath);
 
   // Добавить - 1 | Удалить - 2
   const action = await pickTwo(rl, msg("actionPrompt"), msg, "badAction");
 
   if (action === 1) {
-    await addFlow(rl, msg, paths);
+    await addFlow(rl, msg, paths, hostsPath);
   } else {
-    await removeFlow(rl, msg, paths);
+    await removeFlow(rl, msg, paths, hostsPath);
   }
 
   rl.close();
